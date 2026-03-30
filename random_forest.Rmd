@@ -1,0 +1,98 @@
+---
+title: "Project"
+output: html_document
+date: "2026-01-13"
+---
+
+```{r}
+library(randomForest)
+
+
+#  Chargement et Préparation des données
+setwd("../results_random_forest") 
+df_X <- read.csv("../nettoyage/cleaned_data/features_extracted_combined.csv")
+df_Y <- read.csv("../nettoyage/cleaned_data/data_Y.csv")
+
+
+dataset <- merge(df_X, df_Y, by.x = "scenario_id", by.y = "sc")
+
+dataset$scenario_id <- NULL
+
+#  Lancement du Random Forest (Modèle Complet)
+
+set.seed(123) # Reproductibilité
+
+model_rf <- randomForest(SMax ~ ., data = dataset, ntree = 400, importance = TRUE)
+
+#  Résultats et Convergence
+
+print(model_rf) 
+
+plot(model_rf, main = "Convergence de l'erreur (OOB) vs Nombre d'arbres")
+legend("topright", legend = "Erreur (MSE)", col = "black", lty = 1)
+
+#  Extraction du classement précis
+imp_table <- importance(model_rf)
+# On trie par %IncMSE (Impact sur la précision)
+imp_sorted <- imp_table[order(imp_table[,"%IncMSE"], decreasing = TRUE), ]
+
+print("--- TOP 10 DES VARIABLES (MODÈLE COMPLET) ---")
+print(imp_sorted)
+write.csv(imp_sorted, "classement_variables_RF.csv")
+
+#  OPTIMISATION : Suppression du bruit (< 5% d'importance)
+
+seuil <- 5
+vars_utiles <- rownames(imp_table)[imp_table[,"%IncMSE"] > seuil]
+
+dataset_opti <- dataset[, c("SMax", vars_utiles)]
+
+print(paste("Nombre de variables conservées :", length(vars_utiles), "sur", ncol(dataset)-1))
+
+# On relance le modèle sur ce dataset filtré  
+set.seed(42)
+model_rf_opti <- randomForest(SMax ~ ., data = dataset_opti, ntree = 400, importance = TRUE)
+
+
+print(paste("Le seuil fixé est", seuil))
+
+# Comparaison 
+
+score_complet <- round(model_rf$rsq[400] * 100, 2)
+score_opti    <- round(model_rf_opti$rsq[400] * 100, 2)
+
+r2_complet <- round(model_rf$rsq[400] * 100, 2)
+
+r2_opti    <- round(model_rf_opti$rsq[400] * 100, 2)
+
+print(paste("1. R2 Modèle COMPLET  :", r2_complet, "%"))
+print(paste("2. R2 Modèle OPTIMISÉ :", r2_opti, "%"))
+
+print("------------------------------------------------")
+print(paste("1. SCORE MODÈLE COMPLET (~42 vars) :", score_complet, "%"))
+print(paste("2. SCORE MODÈLE OPTIMISÉ (", length(vars_utiles), "vars) :", score_opti, "%"))
+print("------------------------------------------------")
+
+# On récupère les VRAIES prédictions de test (OOB) stockées dans le modèle
+
+preds_oob <- model_rf_opti$predicted
+realite   <- dataset_opti$SMax
+
+# Le Graphique Scientifiquement Juste
+plot(realite, preds_oob,
+     main = "Performance Réelle (Validation OOB)",
+     xlab = "SMax Observé (m)",
+     ylab = "SMax Prédit (m)",
+     pch = 19, col = "darkgreen",
+     cex = 0.8) # Points un peu plus petits
+
+# La ligne idéale
+abline(0, 1, col = "red", lwd = 2)
+grid()
+
+# Ajout du score sur le graphique pour faire pro
+text(x = min(realite), y = max(preds_oob), 
+     labels = paste("R² OOB =", round(model_rf_opti$rsq[400] * 100, 2), "%"), 
+     pos = 4, col = "red", font = 2)
+
+```

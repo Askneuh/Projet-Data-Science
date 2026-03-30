@@ -1,0 +1,99 @@
+---
+title: "Regression Linéaire"
+output: pdf_document
+date: "2026-01-14"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+# 1. Chargement des bibliothèques
+library(dplyr)
+library(ggplot2)
+
+# 2. Chargement et Fusion
+features <- read.csv("cleaned_data/features_extracted_combined.csv")
+target <- read.csv("cleaned_data/data_Y.csv")
+data_merged <- inner_join(features, target, by = c("scenario_id" = "sc"))
+
+# 3. Nettoyage
+data_prep <- data_merged %>% 
+  select(-scenario_id, -S_max, -S_mean)
+
+# Suppression des colonnes constantes
+col_stds <- sapply(data_prep, sd, na.rm = TRUE)
+data_clean <- data_prep[, col_stds > 0]
+if (!"SMax" %in% names(data_clean)) data_clean$SMax <- data_prep$SMax
+
+# 4. Standardisation
+data_scaled <- data_clean
+target_idx <- which(names(data_clean) == "SMax")
+data_scaled[,-target_idx] <- scale(data_clean[,-target_idx])
+
+# 5. SÉPARATION ENTRAÎNEMENT (80%) / TEST (20%)
+set.seed(123) 
+index <- sample(1:nrow(data_scaled), round(0.8 * nrow(data_scaled)))
+train_data <- data_scaled[index, ]
+test_data  <- data_scaled[-index, ]
+
+# 6. MODÈLE ET SÉLECTION BACKWARD
+model_full <- lm(SMax ~ ., data = train_data)
+model_final <- step(model_full, direction = "backward", trace = 0) #élimination à partir de l'AIC
+
+# 7. AFFICHAGE DES RÉSULTATS
+cat("\n--- VARIABLES RETENUES ---\n")
+print(names(coef(model_final))[-1])
+
+cat("\n--- SUMMARY DU MODÈLE (ENTRAÎNEMENT) ---\n")
+summary(model_final)
+
+# 6. Préparations des variables pour les graphiques
+# Calcul du R2 sur le jeu de TEST
+test_data$pred <- predict(model_final, newdata = test_data)
+rss <- sum((test_data$pred - test_data$SMax)^2)
+tss <- sum((test_data$SMax - mean(test_data$SMax))^2)
+r2_test <- 1 - (rss/tss)
+
+# Calcul des résidus pour l'ensemble du dataset (pour les diag)
+data_scaled$pred <- predict(model_final, newdata = data_scaled)
+data_scaled$residus <- data_scaled$SMax - data_scaled$pred
+```
+
+## Graphique 1: Observed vs Predicted
+
+```{r}
+ggplot(test_data, aes(x = SMax, y = pred)) +
+  geom_point(color = "steelblue", alpha = 0.7) +
+  geom_abline(slope = 1, intercept = 0, color = "red", linetype = "dashed") +
+  labs(title = "Performance sur le jeu de Test (20%)",
+       subtitle = paste("R² de Test =", round(r2_test, 3)),
+       x = "Réalité (SMax)", y = "Prédiction") +
+  theme_minimal()
+```
+
+## Graphique 2: Residuals vs Fitted
+
+```{r}
+ggplot(data_scaled, aes(x = pred, y = residus)) +
+  geom_point(alpha = 0.5, color = "darkgreen") +
+  geom_hline(yintercept = 0, color = "red", size = 1) +
+  geom_smooth(method = "loess", color = "orange", se = FALSE) +
+  labs(title = "Residuals vs Fitted",
+       subtitle = "L'erreur doit être dispersée aléatoirement autour de zéro",
+       x = "Valeurs Prédites", y = "Résidus (Erreurs)") +
+  theme_minimal()
+```
+
+## Graphique 3: Normal Q-Q Plot
+
+```{r}
+ggplot(data_scaled, aes(sample = residus)) +
+  stat_qq(color = "purple", alpha = 0.5) +
+  stat_qq_line(color = "red") +
+  labs(title = "Normal Q-Q Plot",
+       subtitle = "Vérification de la normalité des résidus",
+       x = "Quantiles Théoriques", y = "Quantiles des Résidus") +
+  theme_minimal()
+```
